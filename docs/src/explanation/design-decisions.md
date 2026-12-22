@@ -809,3 +809,23 @@ transforms) and, from 2026-11-02, generic float types are part of FFTL.
 **Why.** Real passes are needed by NFFT.jl, and the GPU path reuses the generator and the plan structure.
 The parts that do not depend on the backend (codelet generation, factorisation, twiddles, pass
 structure) stay separate from the CPU execution so that the GPU path can share them.
+
+## GPU: CUDA passes compile for arrays of other types
+
+**Decision (2026-12-22).** A raw CUDA pass called with arguments whose device types differ from
+the plan's arrays compiles itself for those types on the first such call and keeps that kernel
+(`RawLaunch.other`, by argument types). Before, such a call went to the kernel compiled for the
+plan's arrays.
+
+**Why.** The generated kernels index their arrays linearly only (`x[i]`, `y[i] = v`), so an
+array type whose `getindex` and `setindex!` map the transform's elements to memory acts as a
+load and a store hook: the transform reads its input from and writes its output to any layout,
+in the same kernel, without copies. The KernelAbstractions path already compiles for each
+argument type; the raw CUDA passes are compiled at plan time for the plan's `CuArray` types
+only. FastDCTs.jl's batched Chebyshev transforms use this for segments of different lengths in
+one vector: on an RTX A6000, 10⁵ segments of `SVector{3, Float32}` values with N from 48 to 224
+(one `plan_r2r` per N, the DCT-II along dimension 1 of N × 3S arrays over the segments) took
+0.61 ms, against 1.98 ms for a gather kernel, the same DCTs of plain arrays and a scatter kernel.
+
+Such calls go through CUDA.jl's call path, not the parameter block, and the plan still compiles
+its passes for `CuArray` arguments at plan time.
