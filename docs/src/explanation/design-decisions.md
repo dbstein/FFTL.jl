@@ -827,8 +827,12 @@ one vector: on an RTX A6000, 10⁵ segments of `SVector{3, Float32}` values with
 (one `plan_r2r` per N, the DCT-II along dimension 1 of N × 3S arrays over the segments) took
 0.61 ms, against 1.98 ms for a gather kernel, the same DCTs of plain arrays and a scatter kernel.
 
-Such calls go through CUDA.jl's call path, not the parameter block, and the plan still compiles
-its passes for `CuArray` arguments at plan time.
+Such calls get a parameter block of their own (`RawLaunch.other` holds a `RawLaunch` per pair
+of device types of y and x), as the plan's own arrays do: through CUDA.jl's call path a launch
+cost the host 1.7 µs more. On an RTX A6000, a DCT-II of 96 × 64 through an array type that
+reads and writes a `CuVector` took 3.95 µs of host time per call before, 2.30 µs now, against
+2.2 µs for `CuArray`s (medians of three interleaved rounds). The plan still compiles its passes
+for `CuArray` arguments at plan time.
 
 ## GPU: pass kernels serve every number of batch items
 
