@@ -829,3 +829,22 @@ one vector: on an RTX A6000, 10⁵ segments of `SVector{3, Float32}` values with
 
 Such calls go through CUDA.jl's call path, not the parameter block, and the plan still compiles
 its passes for `CuArray` arguments at plan time.
+
+## GPU: pass kernels serve every number of batch items
+
+**Decision (2026-12-22).** A pass kernel is generated and compiled without the number of batch
+items B, which then sets only the number of workgroups, unless its code uses B: ragged lanes,
+packed real lines, and lines of other lengths than the transform's (Bluestein, Rader). The raw
+CUDA kernels bound the workgroup index by the workgroups of the largest arrays (below 2^31
+elements) instead of by those of B.
+
+**Why.** Plans of the same lines for another number of batch items reuse the kernel and, on
+CUDA, its compiled function. Batches whose counts change between plans compiled again for every
+new count: FastDCTs.jl's batched Chebyshev transforms make one `plan_r2r` per segment length,
+over a number of segments that changes from call to call. On an RTX A6000, four DCT-II plans (N
+from 48 to 224) for a new set of counts took 5.7 s to plan and run the first time; now 0 s
+when the lines per workgroup (a divisor of the count) stay the same, and 1–2 s when they
+change. Kernel times are unchanged: interleaved A/B on the RTX A6000, three rounds of each,
+Float32 c2c of 2^16, 1024, 4096 × 64 and 256 × 256, DCT-II of 96 × 72000 (dimension 1) and
+3 × 96 × 24000 (dimension 2), DCT-III of 96 × 72000: median ratios 0.99 to 1.004, inside the
+spread of each version against itself (up to 7 %).
