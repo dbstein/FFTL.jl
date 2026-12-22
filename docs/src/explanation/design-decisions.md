@@ -852,3 +852,32 @@ change. Kernel times are unchanged: interleaved A/B on the RTX A6000, three roun
 Float32 c2c of 2^16, 1024, 4096 × 64 and 256 × 256, DCT-II of 96 × 72000 (dimension 1) and
 3 × 96 × 24000 (dimension 2), DCT-III of 96 × 72000: median ratios 0.99 to 1.004, inside the
 spread of each version against itself (up to 7 %).
+
+## GPU: the hooks of real transforms reach the user's arrays by batch item
+
+**Decision (2026-12-22).** The hooks of real transforms (the loads of the first pass and the
+stores of the last) read and write the user's arrays through `FFTL.itembase`, `FFTL.loaditem`
+and `FFTL.storeitem!`: a kernel takes the base of each batch item it touches once (per
+workgroup, whose lanes lie in one item, or per lane where lanes are batch items) and reaches
+the item's elements from it. The defaults give the same addresses as before, so plain arrays
+run the same kernels.
+
+**Why.** An array type that keeps its batch items elsewhere had only linear indexing to map
+them: FastDCTs.jl's segments of different lengths in one vector looked their start up in a
+table for every element, a load before each load and store that the passes' small workgroups
+could not hide. Through `itembase` the table is read once per item. On an H100 PCIe (medians of
+three interleaved rounds, each version in its own process), FFTL's DCT-II and DCT-III of 24000
+such segments of 96 values: values of 15 `Float32`s, along dimension 2 of 15 × 96 × 24000,
+235 → 186 µs and 354 → 226 µs (plain arrays: 175 and 188 µs); values of 3 `Float32`s, along
+dimension 1 of 96 × 72000, 66 → 62 µs and 99 → 70 µs (plain arrays: 45 and 42 µs).
+FastDCTs.jl's batches of 10³ and 10⁵ segments of 48 to 224 values ran 1.02 to 1.24 times
+faster forward and 1.12 to 1.67 times faster inverse. Plain arrays: c2c and DCT-II/DCT-III
+along dimensions 1 and 2, median ratios 0.96 to 1.004 on the H100; the DCTs 0.99 to 1.01 on an
+RTX A6000.
+
+Two splits of an address into item and element keep their division where the item is at hand
+(`asplit` and the staged loads of DCT-III with batch lanes): written without it they compiled
+to other register counts and took 3 to 4 % longer on plain arrays (DCT-III of 4096 × 512
+`Float64` on the RTX A6000, of 96 × 72000 `Float32` back to back on the H100). FastDCTs.jl's
+inverse transforms were up to 1.2 times faster with them (3 `Float64`s per value, 129 against
+157 µs); plain arrays come first.
